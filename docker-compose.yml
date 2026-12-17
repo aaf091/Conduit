@@ -1,0 +1,64 @@
+# Conduit demo stack.
+#
+# Note on topology: Conduit v1 is a *single-broker* design (see README
+# "Non-goals") — there is no replication or inter-broker clustering, so
+# this compose file runs one broker, not a multi-node cluster. If you need
+# more throughput than one broker/disk can give you, run multiple
+# independent broker services (uncomment broker2/broker3 below) and shard
+# topics across them yourself at the client/application level; Conduit
+# does not coordinate that for you.
+services:
+  broker:
+    build: .
+    image: conduit-broker:local
+    ports:
+      - "9092:9092"
+    volumes:
+      - broker-data:/data
+    command: ["-addr=:9092", "-data-dir=/data", "-default-partitions=4"]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/conduit-bench", "-addr=127.0.0.1:9092", "-mode=produce", "-records=1", "-concurrency=1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # Optional second/third independent broker for manual topic sharding —
+  # each has its own disk and knows nothing about the others.
+  # broker2:
+  #   build: .
+  #   image: conduit-broker:local
+  #   ports:
+  #     - "9093:9092"
+  #   volumes:
+  #     - broker2-data:/data
+  #   command: ["-addr=:9092", "-data-dir=/data", "-default-partitions=4"]
+
+  agent:
+    build: .
+    image: conduit-broker:local
+    entrypoint: ["/usr/local/bin/conduit-agent"]
+    command:
+      - "-broker=broker:9092"
+      - "-group=conduit-agent"
+      - "-input-topic=orders-in"
+      - "-output-topic=orders-decisions"
+    environment:
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY in your environment or a .env file}
+    depends_on:
+      broker:
+        condition: service_healthy
+
+  # One-off load generator: `docker compose run --rm bench -mode=produce -records=100000`
+  bench:
+    build: .
+    image: conduit-broker:local
+    entrypoint: ["/usr/local/bin/conduit-bench"]
+    command: ["-addr=broker:9092", "-mode=produce", "-records=10000"]
+    profiles: ["tools"]
+    depends_on:
+      broker:
+        condition: service_healthy
+
+volumes:
+  broker-data:
+  # broker2-data:
